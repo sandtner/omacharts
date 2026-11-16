@@ -14,7 +14,9 @@ use omacharts::store::Store;
 use omacharts::ui::window::NotShown;
 use omacharts::ui::Window;
 
-const APP_ID: &str = "com.jorgemanrubia.Omacharts";
+// The lab build runs beside upstream omacharts: its own D-Bus name, so neither
+// hands its commands to the other's window.
+const APP_ID: &str = "com.sandtner.OmachartsLab";
 
 fn main() -> glib::ExitCode {
     let code = run();
