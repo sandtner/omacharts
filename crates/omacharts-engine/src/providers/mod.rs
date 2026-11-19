@@ -48,6 +48,7 @@
 //! several: [`listed`] reads it as the feed of the login the app names for
 //! it, so an order or a chart saved then charts from the same login now.
 
+pub mod bitget; // cockpit: Bitget's perpetuals
 #[cfg(any(test, feature = "fakes"))]
 pub mod fake;
 pub mod rithmic;
@@ -493,7 +494,7 @@ pub fn adopt_serving() -> bool {
 /// Order is the interface: the first is the default, the panel lists them
 /// like this, and a feed added at the end cannot change what an existing
 /// install is using.
-pub const LISTED: &[Listed] = &[yahoo::LISTED, tos::LISTED, rithmic::LISTED, sierra::LISTED];
+pub const LISTED: &[Listed] = &[yahoo::LISTED, tos::LISTED, rithmic::LISTED, sierra::LISTED, bitget::LISTED]; // cockpit: + bitget
 
 /// Feeds that exist only to prove the boundary holds: found by [`listed`],
 /// and so routed to and drawn on the Data page once an order names one, but
