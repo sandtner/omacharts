@@ -20,3 +20,5 @@ pub const APP_ID: &str = "com.sandtner.OmachartsCockpit";
 /// cockpit's settings and price cache: not upstream's, whose newer migrations
 /// would otherwise lock an older cockpit out, or the other way round.
 pub const DATA_DIR: &str = "omacharts-cockpit";
+
+mod lots;
