@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# cockpit: bring upstream omacharts into the cockpit branch.
+#
+# Rebases `cockpit` onto upstream/main (never merges), with git's rerere on so
+# a conflict resolved once is resolved again by itself. Then builds, runs the
+# tests on throwaway data, and lists every line where the cockpit touches
+# upstream's files. A conflict can only be on one of those lines.
+#
+#   bin/sync-upstream          rebase, build, test
+#   bin/sync-upstream --check  only show how far behind upstream the branch is
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+
+branch="$(git rev-parse --abbrev-ref HEAD)"
+[ "$branch" = cockpit ] || { echo "sync-upstream: on '$branch', not 'cockpit'" >&2; exit 64; }
+[ -z "$(git status --porcelain)" ] || { echo "sync-upstream: uncommitted changes; commit or stash first" >&2; exit 64; }
+
+git config rerere.enabled true
+git fetch -q upstream
+behind="$(git rev-list --count HEAD..upstream/main)"
+echo "upstream is $behind commit(s) ahead of the cockpit's base"
+[ "${1:-}" = --check ] && exit 0
+[ "$behind" -gt 0 ] || { echo "nothing to bring in"; exit 0; }
+
+before="$(git rev-parse HEAD)"
+if ! git rebase upstream/main; then
+  echo
+  echo "sync-upstream: the rebase stopped on a conflict. The cockpit touches upstream only here:"
+  git grep -n "cockpit:" -- ':!src/cockpit' ':!bin/sync-upstream' ':!bin/test-safe' || true
+  echo "Resolve, 'git add', 'git rebase --continue', then run this again. To give up: git rebase --abort"
+  exit 1
+fi
+
+echo "rebased: $(git rev-parse --short "$before") → $(git rev-parse --short HEAD)"
+mise exec -- cargo build --release
+bin/test-safe --quiet
+echo
+echo "touch points in upstream's files:"
+git grep -n "cockpit:" -- ':!src/cockpit' ':!bin/sync-upstream' ':!bin/test-safe' | sed 's/^/  /'

@@ -1347,9 +1347,9 @@ pub fn connect(path: &Path) -> rusqlite::Result<Connection> {
 /// takes the folder under its scratch home instead.
 pub fn data_dir() -> PathBuf {
     if let Some(base) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty() && !cfg!(test)) {
-        return PathBuf::from(base).join("omacharts");
+        return PathBuf::from(base).join(crate::cockpit::DATA_DIR); // cockpit: was "omacharts"
     }
-    home().join(".local/share/omacharts")
+    home().join(".local/share").join(crate::cockpit::DATA_DIR) // cockpit: was ".local/share/omacharts"
 }
 
 /// `$HOME`, or a scratch directory in a test build.

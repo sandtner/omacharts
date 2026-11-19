@@ -13,6 +13,7 @@ pub mod chart_defaults;
 pub mod clock;
 pub mod dictation;
 pub mod cli;
+pub mod cockpit; // cockpit: everything the cockpit adds
 pub mod features;
 pub mod feeds;
 pub mod header;
@@ -33,4 +34,4 @@ pub mod zoom;
 pub mod ui;
 
 /// The application id: the session bus name, the desktop file and the icon.
-pub const APP_ID: &str = "com.jorgemanrubia.Omacharts";
+pub const APP_ID: &str = cockpit::APP_ID; // cockpit: was "com.jorgemanrubia.Omacharts"

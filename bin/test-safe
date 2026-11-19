@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# cockpit: run the tests with throwaway data, config and cache folders, never
+# the real ones. Upstream's test builds already ignore XDG_DATA_HOME; this is
+# the belt to that brace (2026-11-09 a plain `cargo test` filled a real price
+# cache with synthetic bars). Arguments go to `cargo test`.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+scratch="$(mktemp -d -t cockpit-test-XXXXXX)"
+trap 'rm -rf "$scratch"' EXIT
+export XDG_DATA_HOME="$scratch/data" XDG_CONFIG_HOME="$scratch/config" XDG_CACHE_HOME="$scratch/cache" XDG_STATE_HOME="$scratch/state"
+mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+exec mise exec -- cargo test --workspace "$@"
