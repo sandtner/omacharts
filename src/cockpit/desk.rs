@@ -226,12 +226,24 @@ pub fn book_of(snap: &Snapshot) -> Book {
 static LIQUIDATION: RwLock<Option<HashMap<(String, String), f64>>> = RwLock::new(None);
 
 fn keep_liquidations(snap: &Snapshot) {
-    let found = snap
-        .positions
-        .iter()
-        .filter_map(|held| Some(((held.broker.clone(), held.symbol.clone()), held.liquidation?)))
-        .collect();
-    *LIQUIDATION.write().unwrap_or_else(|e| e.into_inner()) = Some(found);
+    // Only the brokers this snapshot speaks for are replaced: a position
+    // closed there loses its price, another desk's stay.
+    let brokers: Vec<&str> =
+        snap.accounts.iter().map(|a| a.broker.as_str()).chain(snap.positions.iter().map(|p| p.broker.as_str())).collect();
+    let mut kept = LIQUIDATION.write().unwrap_or_else(|e| e.into_inner());
+    let map = kept.get_or_insert_with(HashMap::new);
+    map.retain(|(broker, _), _| !brokers.contains(&broker.as_str()));
+    for held in &snap.positions {
+        if let Some(at) = held.liquidation {
+            map.insert((held.broker.clone(), held.symbol.clone()), at);
+        }
+    }
+}
+
+/// Keep `snap`'s liquidation prices, as a sign-in or a refresh does.
+#[cfg(test)]
+pub fn remember(snap: &Snapshot) {
+    keep_liquidations(snap);
 }
 
 /// The liquidation price of what `account` (its number) holds of `contract`.
