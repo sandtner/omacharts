@@ -28,6 +28,7 @@ pub fn keep_session_records() {
 pub fn registry() -> Registry {
     #[allow(unused_mut)]
     let mut services: Vec<Arc<dyn TradingService>> = vec![Arc::new(rithmic::Rithmic), Arc::new(sierra::Sierra)];
+    services.push(Arc::new(crate::cockpit::desk::DeskService)); // cockpit: the trading desk on the mini
     #[cfg(any(test, feature = "fakes"))]
     {
         #[allow(unused_mut)]

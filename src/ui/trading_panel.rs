@@ -564,7 +564,7 @@ impl TradingPanel {
                 vec![
                     cell(&view.name_of(&held.account), false).upcast(),
                     cell(&held.contract, false).upcast(),
-                    side_cell(&trading::net_text(held.net), if held.net > 0 { "trade-long" } else { "trade-short" }).upcast(),
+                    side_cell(&trading::net_text(held.net, &held.contract), if held.net > 0 { "trade-long" } else { "trade-short" }).upcast(), // cockpit: + contract
                     cell(&price_text(held.avg, held.tick), true).upcast(),
                     pnl_cell(held.open_pnl, Self::currency_of(view, &held.account)).upcast(),
                     flatten.upcast(),

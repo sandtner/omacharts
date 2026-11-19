@@ -771,7 +771,7 @@ fn positions(live: &dyn Live, as_json: bool) -> Result<String, Fault> {
                 "{:<18} {:<8} {:>5} at {:>12}  {}",
                 view.name_of(&held.account),
                 held.contract,
-                trading::net_text(held.net),
+                trading::net_text(held.net, &held.contract), // cockpit: + contract
                 price_text(held.avg, held.tick),
                 signed(held.open_pnl, currency(&held.account).as_deref()),
             )

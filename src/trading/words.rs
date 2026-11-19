@@ -95,6 +95,7 @@ pub fn menu_text(side: Side, kind: OrderKind, size: Quantity, price: &str, contr
 /// An order in words, with its price: "Buy Limit 1 ESZ6 at 7,620.00", and
 /// "Buy 1 ESZ6 at market" for a market order.
 pub fn order_text(side: Side, kind: OrderKind, qty: u32, contract: &str, price: Option<&str>) -> String {
+    let qty = crate::cockpit::lots::size_text(qty.into(), contract); // cockpit: sizes in the contract's unit
     match (kind, price) {
         (OrderKind::Market, _) => format!("{} {qty} {contract} at market", side.word()),
         (_, Some(price)) => format!("{} {qty} {contract} at {price}", order_words(side, kind)),
@@ -168,15 +169,15 @@ pub fn money_text(value: f64, currency: Option<&str>) -> String {
 }
 
 /// A position's size: "+1", "-2".
-pub fn net_text(net: i32) -> String {
-    format!("{net:+}")
+pub fn net_text(net: i32, contract: &str) -> String { // cockpit: was (net), sizes in the contract's unit
+    format!("{}{}", if net < 0 { "-" } else { "+" }, crate::cockpit::lots::size_text(net.into(), contract)) // cockpit: was format!("{net:+}")
 }
 
 /// The tag on a position's label: its side in the shape an entry's has
 /// and its size, "▲ 5" long and "▼ 2" short.
-pub fn held_tag(net: i32) -> String {
+pub fn held_tag(net: i32, contract: &str) -> String { // cockpit: was (net)
     let side = if net > 0 { Side::Buy } else { Side::Sell };
-    format!("{} {}", side.glyph(), net.unsigned_abs())
+    format!("{} {}", side.glyph(), crate::cockpit::lots::size_text(net.into(), contract)) // cockpit: was net.unsigned_abs()
 }
 
 /// What a market order on its way says beside the last price, until it
@@ -211,8 +212,8 @@ pub const APP_HELD_WORDS: &str = "Omacharts places the exits when the entry fill
 /// "L 1", and once some of it has filled, how much of how much: "L 1/2".
 pub fn order_tag(order: &Order, net: i32) -> String {
     let size = match order.status.stage {
-        Stage::PartiallyFilled => format!("{}/{}", order.filled, order.qty),
-        _ => order.qty.to_string(),
+        Stage::PartiallyFilled => format!("{}/{}", crate::cockpit::lots::size_text(order.filled.into(), &order.contract), crate::cockpit::lots::size_text(order.qty.into(), &order.contract)), // cockpit: was order.filled, order.qty
+        _ => crate::cockpit::lots::size_text(order.qty.into(), &order.contract), // cockpit: was order.qty.to_string()
     };
     mark_tag(order.kind, order.side, is_exit(order.side, order.kind, net), &size)
 }
@@ -272,10 +273,10 @@ mod tests {
         (part.qty, part.filled) = (2, 1);
         assert_eq!(outcome_text(&part, Stage::Working, 2).as_deref(), Some("Filled 1 of 2 ESZ6"));
 
-        assert_eq!(net_text(1), "+1");
-        assert_eq!(net_text(-2), "-2");
-        assert_eq!(held_tag(5), "▲ 5");
-        assert_eq!(held_tag(-2), "▼ 2");
+        assert_eq!(net_text(1, "ESZ6"), "+1"); // cockpit: + contract
+        assert_eq!(net_text(-2, "ESZ6"), "-2"); // cockpit: + contract
+        assert_eq!(held_tag(5, "ESZ6"), "▲ 5"); // cockpit: + contract
+        assert_eq!(held_tag(-2, "ESZ6"), "▼ 2"); // cockpit: + contract
         assert_eq!(money_text(1_000_000.0, Some("USD")), "$1,000,000.00");
         assert_eq!(pnl_text(125.0, Some("USD")), "+$125.00");
         assert_eq!(pnl_text(-3.94, None), "-$3.94");

@@ -1937,10 +1937,10 @@ impl Window {
                     let sign = money.partial_cmp(&0.0)?;
                     Some((self.trade.pnl.get().text(money, target.account.currency.as_deref()), sign))
                 });
-                Some((held.net, pnl))
+                Some((trading::net_text(held.net, &held.contract), pnl)) // cockpit: was (held.net, pnl)
             }),
         };
-        pane.write_position(held.as_ref().map(|(net, pnl)| (*net, pnl.as_ref().map(|(text, sign)| (text.as_str(), *sign)))));
+        pane.write_position(held.as_ref().map(|(net, pnl)| (net.as_str(), pnl.as_ref().map(|(text, sign)| (text.as_str(), *sign))))); // cockpit: net as text
     }
 
     /// Read the size templates again, after the dialog changed them, and
@@ -2218,7 +2218,7 @@ impl Window {
                 Some(super::marks::PositionMark {
                     contract: held.contract.clone(),
                     price: at,
-                    tag: format!("{} {}", held.contract, trading::held_tag(held.net)),
+                    tag: format!("{} {}", held.contract, trading::held_tag(held.net, &held.contract)), // cockpit: + contract
                     body: held.open_pnl.map(|money| pnl.text(money, currency.as_deref())),
                     price_text: price(at),
                     colour: held_colour(held.net, held.open_pnl),
@@ -2248,7 +2248,7 @@ impl Window {
             Some(super::marks::PositionMark {
                 contract: target.contract.clone(),
                 price: at,
-                tag: trading::held_tag(held.net),
+                tag: trading::held_tag(held.net, &held.contract), // cockpit: + contract
                 body: held.open_pnl.map(|money| pnl.text(money, currency.as_deref())),
                 price_text: price(at),
                 colour: held_colour(held.net, held.open_pnl),
@@ -2279,7 +2279,7 @@ impl Window {
         let rules = super::marks::TradeRules::new(position.as_ref(), &orders, self.limits_of(pane, &target))
             .judged_by(self.judged_by(pane, &target))
             .with_brackets(&brackets);
-        pane.view.set_marks(super::marks::price_marks(position.as_ref(), &held_elsewhere, &orders, &brackets), rules);
+        pane.view.set_marks(crate::cockpit::with_marks(super::marks::price_marks(position.as_ref(), &held_elsewhere, &orders, &brackets), &key, &target.contract, &look.loss, &price), rules); // cockpit: + liquidation
     }
 
     /// Say each step of an order placed or cancelled here, once, when the

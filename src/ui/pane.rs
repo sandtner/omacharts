@@ -1443,7 +1443,7 @@ impl ChartPane {
     /// with whether it is up or down, the P&L `None` until the trading service
     /// has said it; nothing at all, and no room taken, with nothing held.
     /// The size is the Current position part, the P&L the Position P&L part.
-    pub fn write_position(&self, held: Option<(i32, Option<(&str, std::cmp::Ordering)>)>) {
+    pub fn write_position(&self, held: Option<(&str, Option<(&str, std::cmp::Ordering)>)>) { // cockpit: net written by the caller
         if self.position_part.get_visible() != held.is_some() {
             self.position_part.set_visible(held.is_some());
         }
@@ -1452,7 +1452,7 @@ impl ChartPane {
             self.total_part.set_visible(pnl.is_some());
         }
         let Some((net, _)) = held else { return };
-        let net = crate::trading::net_text(net);
+        let net = net.to_string(); // cockpit: was crate::trading::net_text(net)
         if self.position_net.text() != net {
             self.position_net.set_text(&net);
         }

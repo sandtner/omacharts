@@ -40,6 +40,7 @@ pub fn login_dialog(service: &str) -> Option<LoginDialog> {
     match service {
         id if id == omacharts_engine::providers::rithmic::LISTED.id => Some(rithmic_login::ask),
         id if id == omacharts_engine::providers::sierra::LISTED.id => Some(sierra_login::ask),
+        crate::cockpit::desk::ID => Some(crate::cockpit::desk_login::ask), // cockpit: the trading desk's dialog
         #[cfg(any(test, feature = "fakes"))]
         "fake" => Some(fake::login),
         _ => None,
