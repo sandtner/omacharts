@@ -3,9 +3,15 @@
 //! The desk (`sandtner/trading-desk`, `desk serve` on the mini) reads Bitget
 //! and IBKR and answers over the tailnet. A login here is where the desk
 //! is, `https://miniwien-3.tailccd4fe.ts.net:8817`; its accounts are the
-//! desk's brokers, "Bitget (live)", "IBKR (paper)". **Read-only:** the session offers no order
-//! kind, flattens nothing, and refuses anything that would send. Orders from
-//! the chart come in Phase 6, through the desk's risk guard.
+//! desk's brokers, "Bitget (live)", "IBKR (paper)".
+//!
+//! **Orders, IBKR only**, each through the desk's risk guard over ssh (`desk
+//! order|close|cancel … --yes` on the mini, see `ibkr_trade.rs` there): an
+//! entry goes only as a bracket with a stop (pick an order template with a
+//! stop), ✕ closes the whole position after taking off the desk's own exits,
+//! and a working order the desk sent can be cancelled. Exit 2 is a refusal,
+//! 3 an outcome not known (never sent again). Bitget is read-only here: its
+//! orders go through its own `bitget` CLI.
 //!
 //! The session asks the desk for its snapshot every [`EVERY`] and tells the
 //! window when what is held, working or owned has moved. Sizes are counted in
@@ -20,6 +26,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::trading::*;
+use crate::trading::brackets;
 
 /// The id logins name it by. Stored, so never changed.
 pub const ID: &str = "desk";
@@ -71,6 +78,8 @@ pub struct DeskPosition {
     pub mark: Option<f64>,
     pub liquidation: Option<f64>,
     pub unrealised_pnl: f64,
+    /// IBKR's `STK` or `CFD`; Bitget's product type.
+    pub category: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -391,10 +400,69 @@ struct DeskSession {
     stop: AtomicBool,
 }
 
-const READ_ONLY: &str = "The trading desk is read-only for now: trade through the desk's bitget";
+const READ_ONLY: &str = "Bitget is read-only in the cockpit: trade it through the desk's bitget CLI";
+const NEEDS_STOP: &str =
+    "every IBKR entry needs a stop (the desk's risk guard): pick an order template with a stop, then send again";
 
 fn refused() -> Failure {
     Failure::Refused(READ_ONLY.into())
+}
+
+/// The broker the desk trades from the chart.
+const TRADES: &str = "ibkr";
+
+/// Run `desk ARGS --json` on the mini and read its answer: exit 0 done,
+/// 2 refused, 3 not known; anything else is nothing sent, except ssh's own
+/// 255, which may have dropped after sending.
+fn desk(args: Vec<String>) -> Result<serde_json::Value, Failure> {
+    let all = super::alerts::command(&args);
+    let out = std::process::Command::new(&all[0])
+        .args(&all[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| Failure::Refused(format!("cannot run ssh: {e}")))?;
+    let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+    let why = || {
+        said["error"].as_str().map(String::from).unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string())
+    };
+    match out.status.code() {
+        Some(0) => Ok(said),
+        Some(3) => Err(Failure::Unanswered(why())),
+        Some(255) | None => Err(Failure::Unanswered(format!("the mini did not answer: {}", why()))),
+        _ => Err(Failure::Refused(why())),
+    }
+}
+
+/// The `desk order` words for an entry and its exits, or why the desk
+/// cannot place it: one stop for the whole order, at most one target.
+fn order_args(order: &OrderRequest, exits: &brackets::Exits, tick: f64) -> Result<Vec<String>, String> {
+    let [stop] = exits.stops.as_slice() else {
+        return Err(if exits.stops.is_empty() { NEEDS_STOP.into() } else { "the desk places one stop for the whole order".into() });
+    };
+    if stop.qty != order.qty || exits.targets.len() > 1 || exits.targets.iter().any(|t| t.qty != order.qty) {
+        return Err("the desk places one stop and at most one target, each for the whole order".into());
+    }
+    let size = super::lots::step_of(&order.contract).unwrap_or(1.0) * f64::from(order.qty);
+    let mut args = vec![
+        "order".to_string(),
+        order.contract.clone(),
+        match order.side {
+            Side::Buy => "buy".into(),
+            Side::Sell => "sell".into(),
+        },
+        format!("{size}"),
+    ];
+    match (order.kind, order.price) {
+        (OrderKind::Market, _) => {}
+        (OrderKind::Limit, Some(price)) => args.extend(["--limit".into(), format!("{price}")]),
+        _ => return Err("the desk enters at the market or at a limit".into()),
+    }
+    args.extend(["--stop-off".into(), format!("{}", f64::from(stop.ticks) * tick)]);
+    if let Some(target) = exits.targets.first() {
+        args.extend(["--target-off".into(), format!("{}", f64::from(target.ticks) * tick)]);
+    }
+    args.push("--yes".into());
+    Ok(args)
 }
 
 impl Session for DeskSession {
@@ -414,20 +482,23 @@ impl Session for DeskSession {
             .collect()
     }
 
-    /// Nothing: no order kind, no flatten, no cancelling. The menu offers
-    /// no orders and a position no exit tabs.
+    /// Entries at the market or a limit, each as a bracket with its stop
+    /// (IBKR's, through the desk); ✕ closes; the desk's own orders cancel.
+    /// Bitget's account is offered the same and refused: it trades
+    /// through its own CLI.
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            kinds: Vec::new(),
-            flatten: false,
-            flatten_cancels: false,
+            kinds: vec![OrderKind::Market, OrderKind::Limit],
+            flatten: true,
+            // `desk close` takes off the desk's stop and target first.
+            flatten_cancels: true,
             cancel_all: false,
             modify: false,
             link: Linking::None,
             history: false,
             snapshot: true,
-            brackets: false,
-            // Bitget keeps a position's TP/SL whether or not the app runs.
+            brackets: true,
+            // IBKR holds the bracket whether or not the app runs.
             bracket_holder: crate::trading::Holder::TradingService,
         }
     }
@@ -440,7 +511,10 @@ impl Session for DeskSession {
 
     fn contract_for(&self, instrument: &omacharts_engine::Instrument) -> Result<Contract, Refusal> {
         let symbol = contract_of(instrument).ok_or(Refusal::NotTradable)?;
-        let tick = self.snapshot.lock().unwrap().steps(&symbol).map(|i| i.price_step);
+        // A share not yet held or ordered has no step from the desk: a cent,
+        // which the desk puts on IBKR's own tick before sending.
+        let share = matches!(instrument.kind, omacharts_engine::InstrumentKind::Equity | omacharts_engine::InstrumentKind::Etf);
+        let tick = self.snapshot.lock().unwrap().steps(&symbol).map(|i| i.price_step).or(share.then_some(0.01));
         Ok(Contract { symbol, exchange: EXCHANGE.into(), tick })
     }
 
@@ -464,12 +538,29 @@ impl Session for DeskSession {
         Err(refused())
     }
 
-    fn place(&self, _order: &OrderRequest) -> Result<String, Failure> {
-        Err(refused())
+    /// A plain order: an entry without a stop, which the guard refuses.
+    fn place(&self, order: &OrderRequest) -> Result<String, Failure> {
+        match order.account == TRADES {
+            true => Err(Failure::Refused(NEEDS_STOP.into())),
+            false => Err(refused()),
+        }
     }
 
-    fn cancel(&self, _account: &str, _basket: &str) -> Result<(), Failure> {
-        Err(refused())
+    fn place_bracket(&self, order: &OrderRequest, exits: &brackets::Exits) -> Result<String, Failure> {
+        if order.account != TRADES {
+            return Err(refused());
+        }
+        let tick = self.snapshot.lock().unwrap().steps(&order.contract).map_or(0.01, |i| i.price_step);
+        let args = order_args(order, exits, tick).map_err(Failure::Refused)?;
+        let said = desk(args)?;
+        Ok(said["ids"]["entry"].as_i64().map_or_else(String::new, |id| id.to_string()))
+    }
+
+    fn cancel(&self, account: &str, basket: &str) -> Result<(), Failure> {
+        if account != TRADES {
+            return Err(refused());
+        }
+        desk(vec!["cancel".into(), basket.into(), "--yes".into()]).map(|_| ())
     }
 
     fn modify(&self, _account: &str, _basket: &str, _price: f64) -> Result<(), Failure> {
@@ -484,8 +575,20 @@ impl Session for DeskSession {
         Err(refused())
     }
 
-    fn flatten(&self, _account: &str, _contract: &str, _exchange: &str) -> Result<usize, Failure> {
-        Err(refused())
+    /// The whole position at the market; says how many of the desk's own
+    /// orders on it were taken off first.
+    fn flatten(&self, account: &str, contract: &str, _exchange: &str) -> Result<usize, Failure> {
+        if account != TRADES {
+            return Err(refused());
+        }
+        let cfd = self.snapshot.lock().unwrap().positions.iter().any(|p| p.broker == TRADES && p.symbol == contract && p.category == "CFD");
+        let mut args = vec!["close".to_string(), contract.to_string()];
+        if cfd {
+            args.push("--cfd".into());
+        }
+        args.push("--yes".into());
+        let said = desk(args)?;
+        Ok(said["cancels_first"].as_array().map_or(0, Vec::len))
     }
 
     /// Never ends by itself: while the desk does not answer, the book stays
@@ -566,7 +669,7 @@ mod tests {
 
     /// Everything that would send is refused, in words that say why.
     #[test]
-    fn the_session_only_reads() {
+    fn bitget_stays_read_only_and_an_ibkr_entry_needs_its_stop() {
         let session = DeskSession {
             login: "l".into(),
             url: DEFAULT_URL.into(),
@@ -574,11 +677,47 @@ mod tests {
             reachable: Mutex::new(None),
             stop: AtomicBool::new(false),
         };
-        assert!(session.capabilities().kinds.is_empty());
-        assert!(!session.capabilities().flatten);
+        assert_eq!(session.capabilities().kinds, [OrderKind::Market, OrderKind::Limit]);
+        assert!(session.capabilities().brackets);
         assert_eq!(session.flatten("bitget", "BTCUSDT", EXCHANGE), Err(refused()));
+        let mut bitget_buy = ibkr_buy(OrderKind::Market, None);
+        bitget_buy.account = "bitget".into();
+        assert_eq!(session.place(&bitget_buy), Err(refused()));
+        assert_eq!(session.place(&ibkr_buy(OrderKind::Market, None)), Err(Failure::Refused(NEEDS_STOP.into())));
         assert_eq!(session.cancel("bitget", "7:sl"), Err(refused()));
         assert_eq!(session.modify("bitget", "7:sl", 58000.0), Err(refused()));
         assert!(!session.is_simulated(), "live is live");
     }
+
+    fn ibkr_buy(kind: OrderKind, price: Option<f64>) -> OrderRequest {
+        OrderRequest {
+            account: "ibkr".into(),
+            contract: "AAPL".into(),
+            exchange: EXCHANGE.into(),
+            side: Side::Buy,
+            qty: 10,
+            kind,
+            price,
+            tag: "t".into(),
+        }
+    }
+
+    #[test]
+    fn an_ibkr_bracket_becomes_a_desk_order_with_its_stop_and_target() {
+        let exits = brackets::Exits::single(10, Some(1000), Some(500));
+        let args = order_args(&ibkr_buy(OrderKind::Limit, Some(300.0)), &exits, 0.01).unwrap();
+        assert_eq!(args, ["order", "AAPL", "buy", "10", "--limit", "300", "--stop-off", "5", "--target-off", "10", "--yes"]);
+        let market = order_args(&ibkr_buy(OrderKind::Market, None), &brackets::Exits::single(10, None, Some(200)), 0.01).unwrap();
+        assert_eq!(market, ["order", "AAPL", "buy", "10", "--stop-off", "2", "--yes"]);
+    }
+
+    #[test]
+    fn the_desk_refuses_what_its_guard_would() {
+        let no_stop = brackets::Exits::single(10, Some(1000), None);
+        assert!(order_args(&ibkr_buy(OrderKind::Market, None), &no_stop, 0.01).unwrap_err().contains("needs a stop"));
+        let half = brackets::Exits::single(5, None, Some(500));
+        assert!(order_args(&ibkr_buy(OrderKind::Market, None), &half, 0.01).is_err(), "a stop for part of the order");
+        assert!(order_args(&ibkr_buy(OrderKind::Stop, Some(360.0)), &brackets::Exits::single(10, None, Some(500)), 0.01).is_err());
+    }
+
 }
