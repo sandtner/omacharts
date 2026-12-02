@@ -21,6 +21,7 @@ pub const APP_ID: &str = "com.sandtner.OmachartsCockpit";
 /// would otherwise lock an older cockpit out, or the other way round.
 pub const DATA_DIR: &str = "omacharts-cockpit";
 
+pub mod alerts;
 pub mod desk;
 pub mod desk_login;
 pub mod lots;

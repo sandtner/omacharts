@@ -7,6 +7,9 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 scratch="$(mktemp -d -t cockpit-test-XXXXXX)"
 trap 'rm -rf "$scratch"' EXIT
-export XDG_DATA_HOME="$scratch/data" XDG_CONFIG_HOME="$scratch/config" XDG_CACHE_HOME="$scratch/cache" XDG_STATE_HOME="$scratch/state"
-mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
-exec mise exec -- cargo test --workspace "$@"
+mkdir -p "$scratch/data" "$scratch/config" "$scratch/cache" "$scratch/state"
+# Set inside `mise exec`, not before it: mise reads XDG_DATA_HOME for its own
+# installs, and pointed at an empty folder it reinstalls every tool there
+# (2026-12-02 that filled /tmp).
+exec mise exec -- env XDG_DATA_HOME="$scratch/data" XDG_CONFIG_HOME="$scratch/config" \
+  XDG_CACHE_HOME="$scratch/cache" XDG_STATE_HOME="$scratch/state" cargo test --workspace "$@"

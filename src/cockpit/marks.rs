@@ -1,5 +1,6 @@
 //! What the cockpit lays over a chart beside upstream's trading marks: a
-//! position's liquidation price, as a dashed line in the loss colour.
+//! position's liquidation price, as a dashed line in the loss colour, and the
+//! desk's alerts, as dotted ones (`alerts.rs`).
 //! Called from upstream's `apply_marks_to` (one line, `// cockpit:`).
 
 use omacharts_chart::{AxisChip, PriceMark};
@@ -36,6 +37,8 @@ pub fn with_marks(
         mark.chip = Some(AxisChip { text: price(at), filled: false });
         marks.push(mark);
     }
+    // The desk's alerts on this contract, as dotted lines.
+    marks.extend(super::alerts::marks(contract, price));
     marks
 }
 

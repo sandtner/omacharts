@@ -304,6 +304,9 @@ impl TradingService for DeskService {
         let agent = agent();
         let first = fetch(&agent, &url)?;
         keep_liquidations(&first);
+        if let Ok(alerts) = super::alerts::fetch(&agent, &url) {
+            super::alerts::keep(alerts);
+        }
         let session = Arc::new(DeskSession {
             login: login.id.clone(),
             url,
@@ -344,6 +347,10 @@ fn watch(session: std::sync::Weak<DeskSession>, agent: ureq::Agent, changed: Box
                     moved
                 };
                 keep_liquidations(&fresh);
+                // The alerts' lines move with them: set or taken off from
+                // the chart's menu, from the bar or by Minerva.
+                let alerts_moved = super::alerts::fetch(&agent, &session.url).is_ok_and(super::alerts::keep);
+                let moved = moved || alerts_moved;
                 if was_down {
                     changed(Change::Back);
                 } else if moved {

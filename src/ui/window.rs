@@ -14913,6 +14913,7 @@ impl Window {
         if let Some(section) = &orders {
             menu.append_section(None, section);
         }
+        if let Some(section) = crate::cockpit::alerts::menu_section(&self.window, self.focused_pane().instrument.borrow().as_ref(), self.focused_pane().view.price_under(y), self.focused_pane().view.tick()) { menu.append_section(None, &section); } // cockpit: the desk's alerts
         // Under orders, how the chart is drawn is a section of its own, so
         // a line keeps it apart from them; with none, the menu is as it was.
         let outer = menu.clone();
