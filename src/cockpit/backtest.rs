@@ -239,7 +239,7 @@ fn window(parent: &gtk::Widget, view: Rc<ChartView>, symbol: String) {
     use adw::prelude::*;
     let win = adw::Window::builder()
         .title(format!("Backtest · {symbol}"))
-        .default_width(560)
+        .default_width(780)
         .default_height(640)
         .build();
     if let Some(top) = parent.root().and_downcast::<gtk::Window>() {
