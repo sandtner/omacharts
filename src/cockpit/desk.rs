@@ -1,9 +1,9 @@
 //! The trading desk on the mini as a trading service: "Trading desk".
 //!
 //! The desk (`sandtner/trading-desk`, `desk serve` on the mini) reads Bitget
-//! (later IBKR) and answers over the tailnet. A login here is where the desk
+//! and IBKR and answers over the tailnet. A login here is where the desk
 //! is, `https://miniwien-3.tailccd4fe.ts.net:8817`; its accounts are the
-//! desk's brokers, "Bitget (live)". **Read-only:** the session offers no order
+//! desk's brokers, "Bitget (live)", "IBKR (paper)". **Read-only:** the session offers no order
 //! kind, flattens nothing, and refuses anything that would send. Orders from
 //! the chart come in Phase 6, through the desk's risk guard.
 //!
@@ -117,12 +117,18 @@ impl Snapshot {
     }
 }
 
-/// What a broker's account is called: "Bitget (live)".
+/// What a broker's account is called: "Bitget (live)", "IBKR (paper)".
 fn account_name(account: &DeskAccount) -> String {
-    let mut broker = account.broker.clone();
-    if let Some(first) = broker.get_mut(0..1) {
-        first.make_ascii_uppercase();
-    }
+    let broker = match account.broker.as_str() {
+        "ibkr" => "IBKR".to_string(),
+        other => {
+            let mut name = other.to_string();
+            if let Some(first) = name.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            name
+        }
+    };
     match account.mode.as_str() {
         "" => broker,
         mode => format!("{broker} ({mode})"),
@@ -130,15 +136,22 @@ fn account_name(account: &DeskAccount) -> String {
 }
 
 /// The contract an instrument trades as at the desk: a coin as its USDT
-/// perpetual, BTC → BTCUSDT; a Bitget perpetual as itself.
+/// perpetual, BTC → BTCUSDT; a Bitget perpetual as itself; a share or an
+/// ETF as Yahoo writes it, which is how the desk writes IBKR's: AAPL,
+/// NESN.SW (a share CFD is held under its share's symbol).
 pub fn contract_of(instrument: &omacharts_engine::Instrument) -> Option<String> {
+    use omacharts_engine::InstrumentKind;
     let symbol = instrument.symbol.to_ascii_uppercase();
     match instrument.kind {
-        omacharts_engine::InstrumentKind::Crypto if symbol.ends_with("USDT") => Some(symbol),
-        omacharts_engine::InstrumentKind::Crypto => {
+        InstrumentKind::Crypto if symbol.ends_with("USDT") => Some(symbol),
+        InstrumentKind::Crypto => {
             let coin = symbol.split(['-', '/']).next().unwrap_or(&symbol);
             Some(format!("{coin}USDT"))
         }
+        InstrumentKind::Equity | InstrumentKind::Etf => Some(match &instrument.suffix {
+            Some(suffix) if !suffix.is_empty() && !symbol.contains('.') => format!("{symbol}.{}", suffix.to_ascii_uppercase()),
+            _ => symbol,
+        }),
         _ => None,
     }
 }
@@ -524,12 +537,17 @@ mod tests {
     }
 
     #[test]
-    fn a_coin_trades_as_its_usdt_perpetual() {
+    fn a_coin_trades_as_its_perpetual_and_a_share_as_yahoo_writes_it() {
         let coin = crate::trading::fake::tests::instrument;
         use omacharts_engine::InstrumentKind::*;
         assert_eq!(contract_of(&coin("BTC", Crypto)).as_deref(), Some("BTCUSDT"));
         assert_eq!(contract_of(&coin("BTCUSDT", Crypto)).as_deref(), Some("BTCUSDT"));
-        assert_eq!(contract_of(&coin("SPY", Etf)), None);
+        assert_eq!(contract_of(&coin("SPY", Etf)).as_deref(), Some("SPY"));
+        assert_eq!(contract_of(&coin("aapl", Equity)).as_deref(), Some("AAPL"));
+        let mut nestle = coin("NESN", Equity);
+        nestle.suffix = Some("SW".into());
+        assert_eq!(contract_of(&nestle).as_deref(), Some("NESN.SW"), "a Swiss share as the desk writes IBKR's");
+        assert_eq!(contract_of(&coin("EURUSD", Fx)), None);
     }
 
     #[test]
@@ -542,6 +560,8 @@ mod tests {
     #[test]
     fn accounts_are_named_by_broker_and_mode() {
         assert_eq!(account_name(&snapshot().accounts[0]), "Bitget (live)");
+        let ibkr = DeskAccount { broker: "ibkr".into(), mode: "paper".into(), ..Default::default() };
+        assert_eq!(account_name(&ibkr), "IBKR (paper)");
     }
 
     /// Everything that would send is refused, in words that say why.
