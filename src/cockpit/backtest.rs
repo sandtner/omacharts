@@ -76,60 +76,44 @@ pub struct Ask {
 }
 
 impl Ask {
-    /// `desk backtest …` as words, for ssh.
-    pub fn args(&self) -> Vec<String> {
-        let mut args = vec!["backtest".to_string(), self.symbol.clone()];
+    /// The desk's backtest request: every trade, so the chart can mark them.
+    pub fn body(&self) -> Value {
+        let mut body = serde_json::json!({"symbol": self.symbol, "trades": 100000});
         if let Some(name) = &self.strategy {
-            args.extend(["--strategy".into(), quote(name)]);
+            body["strategy"] = Value::from(name.clone());
         }
-        for (flag, value) in [
-            ("--entry", &self.entry),
-            ("--exit", &self.exit),
-            ("--stop", &self.stop),
-            ("--target", &self.target),
-            ("--timeframe", &self.timeframe),
-            ("--from", &self.from),
+        for (field, value) in [
+            ("entry", &self.entry),
+            ("exit", &self.exit),
+            ("stop", &self.stop),
+            ("target", &self.target),
+            ("timeframe", &self.timeframe),
+            ("from", &self.from),
         ] {
             if !value.trim().is_empty() {
-                args.extend([flag.to_string(), quote(value.trim())]);
+                body[field] = Value::from(value.trim());
             }
         }
-        args.extend(["--trades".into(), "100000".into()]);
-        args
+        body
     }
-}
-
-/// One word for the remote shell ssh hands the command to.
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Ask the desk; the report, or what it said went wrong. Blocking.
 pub fn run(ask: &Ask) -> Result<Report, String> {
-    let all = super::alerts::command(&ask.args());
-    let out = std::process::Command::new(&all[0])
-        .args(&all[1..])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("ssh: {e}"))?;
-    let said = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() {
-        let why = serde_json::from_str::<Value>(&said).ok().and_then(|v| v["error"].as_str().map(String::from));
-        return Err(why.unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string()));
+    match super::desk_api::ask("POST", "/v1/backtest", Some(ask.body())) {
+        super::desk_api::Answer::Done(said) => serde_json::from_value(said).map_err(|e| format!("the desk answered something else: {e}")),
+        super::desk_api::Answer::Refused(why) | super::desk_api::Answer::Unknown(why) => Err(why),
     }
-    serde_json::from_str(&said).map_err(|e| format!("the desk answered something else: {e}"))
 }
 
 /// The saved strategies' names. Blocking.
 pub fn strategies() -> Vec<String> {
-    let all = super::alerts::command(&["strategy".into(), "list".into()]);
-    let Ok(out) = std::process::Command::new(&all[0]).args(&all[1..]).stdin(std::process::Stdio::null()).output() else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Value>(&out.stdout)
-        .ok()
-        .and_then(|v| v["strategies"].as_array().map(|l| l.iter().filter_map(|s| s["name"].as_str().map(String::from)).collect()))
-        .unwrap_or_default()
+    match super::desk_api::ask("GET", "/v1/strategies", None) {
+        super::desk_api::Answer::Done(v) => {
+            v["strategies"].as_array().map(|l| l.iter().filter_map(|s| s["name"].as_str().map(String::from)).collect()).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// A trade's R, or its P&L when it had no stop: "+1.4R", "−1.0R", "+320".
@@ -408,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ask_is_words_the_remote_shell_keeps_whole() {
+    fn the_ask_is_the_desks_backtest_request() {
         let ask = Ask {
             symbol: "BTC".into(),
             strategy: Some("Oliver's cross".into()),
@@ -417,19 +401,8 @@ mod tests {
             ..Ask::default()
         };
         assert_eq!(
-            ask.args(),
-            [
-                "backtest",
-                "BTC",
-                "--strategy",
-                "'Oliver'\\''s cross'",
-                "--entry",
-                "'sma(20) crosses_above sma(50)'",
-                "--timeframe",
-                "'4h'",
-                "--trades",
-                "100000"
-            ]
+            ask.body(),
+            serde_json::json!({"symbol": "BTC", "strategy": "Oliver's cross", "entry": "sma(20) crosses_above sma(50)", "timeframe": "4h", "trades": 100000})
         );
     }
 }

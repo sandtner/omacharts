@@ -5,18 +5,14 @@
 //!
 //! The desk keeps the alerts, checks them and sends a firing to Oliver's
 //! Telegram (trading-desk Phase 4). Reading them rides on the desk session's
-//! poll (`/v1/alerts`, read-only); changing them goes the way the bar widget
-//! goes: `ssh mini desk alert add|remove …`, so the desk's service stays
-//! GET-only. A change shows on the chart with the next poll.
+//! poll (`/v1/alerts`); changing them goes through the desk's write API
+//! (`desk_api.rs`). A change shows on the chart with the next poll.
 
 use omacharts_chart::{AxisChip, PriceMark};
 use omacharts_engine::indicators::LineStyle;
 use serde::Deserialize;
 use std::sync::RwLock;
 
-/// Where `desk` runs: an ssh host, and the command there.
-const HOST: &str = "mini";
-const DESK: &str = ".local/bin/desk";
 /// The lines' colour: amber, apart from the trading marks' green and red.
 const COLOUR: &str = "#e5a50a";
 
@@ -148,13 +144,13 @@ fn install(window: &gtk::Widget) {
     let add = gio::SimpleAction::new("alert-add", Some(&<(String, f64)>::static_variant_type()));
     add.connect_activate(|_, value| {
         let Some((symbol, price)) = value.and_then(|v| v.get::<(String, f64)>()) else { return };
-        run(vec!["alert".into(), "add".into(), symbol, "cross".into(), format!("{price}")], "Alert not set");
+        run("POST", "/v1/alerts".into(), Some(serde_json::json!({"symbol": symbol, "condition": "cross", "level": price})), "Alert not set");
     });
     group.add_action(&add);
     let remove = gio::SimpleAction::new("alert-remove", Some(&i64::static_variant_type()));
     remove.connect_activate(|_, value| {
         let Some(id) = value.and_then(|v| v.get::<i64>()) else { return };
-        run(vec!["alert".into(), "remove".into(), id.to_string()], "Alert not removed");
+        run("DELETE", format!("/v1/alerts/{id}"), None, "Alert not removed");
     });
     group.add_action(&remove);
     let backtest = gio::SimpleAction::new("backtest", None);
@@ -168,30 +164,13 @@ fn install(window: &gtk::Widget) {
     window.insert_action_group("cockpit", Some(&group));
 }
 
-/// The ssh command that runs `desk ARGS --json` on the mini.
-pub fn command(args: &[String]) -> Vec<String> {
-    let mut all: Vec<String> = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", HOST, DESK].map(String::from).to_vec();
-    all.extend(args.iter().cloned());
-    all.push("--json".into());
-    all
-}
-
-/// Run `desk ARGS` on the mini off the main thread; say so on the desktop
-/// if it failed. What it changed shows with the desk session's next poll.
-fn run(args: Vec<String>, failed: &'static str) {
-    let all = command(&args);
+/// Ask the desk's API off the main thread; say so on the desktop if it
+/// failed. What it changed shows with the desk session's next poll.
+fn run(method: &'static str, path: String, body: Option<serde_json::Value>, failed: &'static str) {
     std::thread::spawn(move || {
-        let out = std::process::Command::new(&all[0]).args(&all[1..]).stdin(std::process::Stdio::null()).output();
-        let why = match out {
-            Ok(out) if out.status.success() => return,
-            Ok(out) => {
-                let said = String::from_utf8_lossy(&out.stdout);
-                serde_json::from_str::<serde_json::Value>(&said)
-                    .ok()
-                    .and_then(|v| v["error"].as_str().map(String::from))
-                    .unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string())
-            }
-            Err(e) => e.to_string(),
+        let why = match super::desk_api::ask(method, &path, body) {
+            super::desk_api::Answer::Done(_) => return,
+            super::desk_api::Answer::Refused(why) | super::desk_api::Answer::Unknown(why) => why,
         };
         let _ = std::process::Command::new("notify-send").args(["-a", "Omacharts cockpit", failed, &why]).status();
     });
@@ -239,13 +218,5 @@ mod tests {
             [(57000.0, "Alert #1 cross"), (60000.0, "Alert #3 enter (paused)"), (62000.0, "Alert #3 enter (paused)")]
         );
         assert!(marks.iter().all(|m| m.style == LineStyle::Dotted && !m.draggable && m.id.starts_with(super::super::marks::ID)));
-    }
-
-    #[test]
-    fn the_desk_is_asked_over_ssh_and_answers_in_json() {
-        assert_eq!(
-            command(&["alert".into(), "remove".into(), "3".into()]),
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "mini", ".local/bin/desk", "alert", "remove", "3", "--json"]
-        );
     }
 }

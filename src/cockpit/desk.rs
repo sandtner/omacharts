@@ -411,31 +411,18 @@ fn refused() -> Failure {
 /// The broker the desk trades from the chart.
 const TRADES: &str = "ibkr";
 
-/// Run `desk ARGS --json` on the mini and read its answer: exit 0 done,
-/// 2 refused, 3 not known; anything else is nothing sent, except ssh's own
-/// 255, which may have dropped after sending.
-fn desk(args: Vec<String>) -> Result<serde_json::Value, Failure> {
-    let all = super::alerts::command(&args);
-    let out = std::process::Command::new(&all[0])
-        .args(&all[1..])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| Failure::Refused(format!("cannot run ssh: {e}")))?;
-    let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
-    let why = || {
-        said["error"].as_str().map(String::from).unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string())
-    };
-    match out.status.code() {
-        Some(0) => Ok(said),
-        Some(3) => Err(Failure::Unanswered(why())),
-        Some(255) | None => Err(Failure::Unanswered(format!("the mini did not answer: {}", why()))),
-        _ => Err(Failure::Refused(why())),
+/// Ask the desk's API to do something: its answer, or what became of it.
+fn desk(url: &str, path: &str, body: serde_json::Value) -> Result<serde_json::Value, Failure> {
+    match super::desk_api::call(url, "POST", path, Some(body)) {
+        super::desk_api::Answer::Done(said) => Ok(said),
+        super::desk_api::Answer::Refused(why) => Err(Failure::Refused(why)),
+        super::desk_api::Answer::Unknown(why) => Err(Failure::Unanswered(why)),
     }
 }
 
-/// The `desk order` words for an entry and its exits, or why the desk
-/// cannot place it: one stop for the whole order, at most one target.
-fn order_args(order: &OrderRequest, exits: &brackets::Exits, tick: f64) -> Result<Vec<String>, String> {
+/// The desk's order for an entry and its exits, or why the desk cannot
+/// place it: one stop for the whole order, at most one target.
+fn order_body(order: &OrderRequest, exits: &brackets::Exits, tick: f64) -> Result<serde_json::Value, String> {
     let [stop] = exits.stops.as_slice() else {
         return Err(if exits.stops.is_empty() { NEEDS_STOP.into() } else { "the desk places one stop for the whole order".into() });
     };
@@ -443,26 +430,22 @@ fn order_args(order: &OrderRequest, exits: &brackets::Exits, tick: f64) -> Resul
         return Err("the desk places one stop and at most one target, each for the whole order".into());
     }
     let size = super::lots::step_of(&order.contract).unwrap_or(1.0) * f64::from(order.qty);
-    let mut args = vec![
-        "order".to_string(),
-        order.contract.clone(),
-        match order.side {
-            Side::Buy => "buy".into(),
-            Side::Sell => "sell".into(),
-        },
-        format!("{size}"),
-    ];
+    let mut body = serde_json::json!({
+        "symbol": order.contract,
+        "side": match order.side { Side::Buy => "buy", Side::Sell => "sell" },
+        "qty": size,
+        "stop_off": f64::from(stop.ticks) * tick,
+        "yes": true,
+    });
     match (order.kind, order.price) {
         (OrderKind::Market, _) => {}
-        (OrderKind::Limit, Some(price)) => args.extend(["--limit".into(), format!("{price}")]),
+        (OrderKind::Limit, Some(price)) => body["limit"] = serde_json::json!(price),
         _ => return Err("the desk enters at the market or at a limit".into()),
     }
-    args.extend(["--stop-off".into(), format!("{}", f64::from(stop.ticks) * tick)]);
     if let Some(target) = exits.targets.first() {
-        args.extend(["--target-off".into(), format!("{}", f64::from(target.ticks) * tick)]);
+        body["target_off"] = serde_json::json!(f64::from(target.ticks) * tick);
     }
-    args.push("--yes".into());
-    Ok(args)
+    Ok(body)
 }
 
 impl Session for DeskSession {
@@ -551,8 +534,8 @@ impl Session for DeskSession {
             return Err(refused());
         }
         let tick = self.snapshot.lock().unwrap().steps(&order.contract).map_or(0.01, |i| i.price_step);
-        let args = order_args(order, exits, tick).map_err(Failure::Refused)?;
-        let said = desk(args)?;
+        let body = order_body(order, exits, tick).map_err(Failure::Refused)?;
+        let said = desk(&self.url, "/v1/orders", body)?;
         Ok(said["ids"]["entry"].as_i64().map_or_else(String::new, |id| id.to_string()))
     }
 
@@ -560,7 +543,7 @@ impl Session for DeskSession {
         if account != TRADES {
             return Err(refused());
         }
-        desk(vec!["cancel".into(), basket.into(), "--yes".into()]).map(|_| ())
+        desk(&self.url, "/v1/cancel", serde_json::json!({"id": basket, "yes": true})).map(|_| ())
     }
 
     fn modify(&self, _account: &str, _basket: &str, _price: f64) -> Result<(), Failure> {
@@ -582,12 +565,7 @@ impl Session for DeskSession {
             return Err(refused());
         }
         let cfd = self.snapshot.lock().unwrap().positions.iter().any(|p| p.broker == TRADES && p.symbol == contract && p.category == "CFD");
-        let mut args = vec!["close".to_string(), contract.to_string()];
-        if cfd {
-            args.push("--cfd".into());
-        }
-        args.push("--yes".into());
-        let said = desk(args)?;
+        let said = desk(&self.url, "/v1/close", serde_json::json!({"symbol": contract, "cfd": cfd, "yes": true}))?;
         Ok(said["cancels_first"].as_array().map_or(0, Vec::len))
     }
 
@@ -705,19 +683,19 @@ mod tests {
     #[test]
     fn an_ibkr_bracket_becomes_a_desk_order_with_its_stop_and_target() {
         let exits = brackets::Exits::single(10, Some(1000), Some(500));
-        let args = order_args(&ibkr_buy(OrderKind::Limit, Some(300.0)), &exits, 0.01).unwrap();
-        assert_eq!(args, ["order", "AAPL", "buy", "10", "--limit", "300", "--stop-off", "5", "--target-off", "10", "--yes"]);
-        let market = order_args(&ibkr_buy(OrderKind::Market, None), &brackets::Exits::single(10, None, Some(200)), 0.01).unwrap();
-        assert_eq!(market, ["order", "AAPL", "buy", "10", "--stop-off", "2", "--yes"]);
+        let body = order_body(&ibkr_buy(OrderKind::Limit, Some(300.0)), &exits, 0.01).unwrap();
+        assert_eq!(body, serde_json::json!({"symbol": "AAPL", "side": "buy", "qty": 10.0, "limit": 300.0, "stop_off": 5.0, "target_off": 10.0, "yes": true}));
+        let market = order_body(&ibkr_buy(OrderKind::Market, None), &brackets::Exits::single(10, None, Some(200)), 0.01).unwrap();
+        assert_eq!(market, serde_json::json!({"symbol": "AAPL", "side": "buy", "qty": 10.0, "stop_off": 2.0, "yes": true}));
     }
 
     #[test]
     fn the_desk_refuses_what_its_guard_would() {
         let no_stop = brackets::Exits::single(10, Some(1000), None);
-        assert!(order_args(&ibkr_buy(OrderKind::Market, None), &no_stop, 0.01).unwrap_err().contains("needs a stop"));
+        assert!(order_body(&ibkr_buy(OrderKind::Market, None), &no_stop, 0.01).unwrap_err().contains("needs a stop"));
         let half = brackets::Exits::single(5, None, Some(500));
-        assert!(order_args(&ibkr_buy(OrderKind::Market, None), &half, 0.01).is_err(), "a stop for part of the order");
-        assert!(order_args(&ibkr_buy(OrderKind::Stop, Some(360.0)), &brackets::Exits::single(10, None, Some(500)), 0.01).is_err());
+        assert!(order_body(&ibkr_buy(OrderKind::Market, None), &half, 0.01).is_err(), "a stop for part of the order");
+        assert!(order_body(&ibkr_buy(OrderKind::Stop, Some(360.0)), &brackets::Exits::single(10, None, Some(500)), 0.01).is_err());
     }
 
 }

@@ -24,6 +24,7 @@ pub const DATA_DIR: &str = "omacharts-cockpit";
 pub mod alerts;
 pub mod backtest;
 pub mod desk;
+pub mod desk_api;
 pub mod desk_login;
 pub mod lots;
 pub mod marks;
