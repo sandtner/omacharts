@@ -406,6 +406,9 @@ impl Session for DeskSession {
             link: Linking::None,
             history: false,
             snapshot: true,
+            brackets: false,
+            // Bitget keeps a position's TP/SL whether or not the app runs.
+            bracket_holder: crate::trading::Holder::TradingService,
         }
     }
 
