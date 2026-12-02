@@ -1,4 +1,5 @@
-//! The trading desk's alerts on the chart: each armed alert is a dotted line
+//! The trading desk's alerts on the chart, and the cockpit's section of the
+//! chart menu (alerts, and Backtest…, see `backtest.rs`): each armed alert is a dotted line
 //! at its price, and the chart's menu sets one at the price under the
 //! pointer, or takes one off.
 //!
@@ -98,21 +99,23 @@ pub fn symbol_for(instrument: &omacharts_engine::Instrument) -> String {
 }
 
 /// The chart menu's section: "Alert at 65,000.0" at the price under the
-/// pointer, and a row taking off each alert on this symbol. `None` on a
-/// chart with no instrument.
+/// pointer (height `y`), a row taking off each alert on this symbol, and
+/// "Backtest…". `None` on a chart with no instrument.
 pub fn menu_section(
     window: &impl gtk::prelude::IsA<gtk::Widget>,
+    view: &std::rc::Rc<omacharts_chart::ChartView>,
     instrument: Option<&omacharts_engine::Instrument>,
-    price: Option<f64>,
-    tick: Option<f64>,
+    y: f64,
 ) -> Option<gtk::gio::Menu> {
     use gtk::gio;
     use gtk::prelude::*;
-    let symbol = symbol_for(instrument?);
+    let instrument = instrument?;
+    let symbol = symbol_for(instrument);
     install(window.upcast_ref());
+    super::backtest::menu_opened(view, &instrument.symbol);
     let section = gio::Menu::new();
-    if let Some(price) = price {
-        let (price, places) = match tick {
+    if let Some(price) = view.price_under(y) {
+        let (price, places) = match view.tick() {
             Some(tick) => omacharts_engine::on_tick(price, tick),
             None => (price, 2),
         };
@@ -131,7 +134,8 @@ pub fn menu_section(
         item.set_action_and_target_value(Some("cockpit.alert-remove"), Some(&alert.id.to_variant()));
         section.append_item(&item);
     }
-    (section.n_items() > 0).then_some(section)
+    section.append(Some("Backtest\u{2026}"), Some("cockpit.backtest"));
+    Some(section)
 }
 
 /// The `cockpit.` actions on the window, put there (again) each time the
@@ -153,6 +157,14 @@ fn install(window: &gtk::Widget) {
         run(vec!["alert".into(), "remove".into(), id.to_string()], "Alert not removed");
     });
     group.add_action(&remove);
+    let backtest = gio::SimpleAction::new("backtest", None);
+    let parent = window.downgrade();
+    backtest.connect_activate(move |_, _| {
+        if let Some(parent) = parent.upgrade() {
+            super::backtest::open(&parent);
+        }
+    });
+    group.add_action(&backtest);
     window.insert_action_group("cockpit", Some(&group));
 }
 

@@ -22,6 +22,7 @@ pub const APP_ID: &str = "com.sandtner.OmachartsCockpit";
 pub const DATA_DIR: &str = "omacharts-cockpit";
 
 pub mod alerts;
+pub mod backtest;
 pub mod desk;
 pub mod desk_login;
 pub mod lots;
