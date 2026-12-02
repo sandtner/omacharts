@@ -26,6 +26,7 @@ pub mod backtest;
 pub mod desk;
 pub mod desk_api;
 pub mod desk_login;
+pub mod desk_tab;
 pub mod lots;
 pub mod marks;
 

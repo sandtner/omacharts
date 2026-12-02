@@ -78,6 +78,9 @@ pub struct DeskPosition {
     pub mark: Option<f64>,
     pub liquidation: Option<f64>,
     pub unrealised_pnl: f64,
+    /// One unit of the position's currency in the account's (a USD share
+    /// in IBKR's CHF account); none when the two are the same.
+    pub fx: Option<f64>,
     /// IBKR's `STK` or `CFD`; Bitget's product type.
     pub category: String,
 }
@@ -200,15 +203,17 @@ pub fn book_of(snap: &Snapshot) -> Book {
         super::lots::register(&held.symbol, steps.size_step);
         let count = super::lots::count(held.size, steps.size_step);
         let net = if held.side == "short" { -count } else { count };
+        // Upstream counts P&L in the account's currency: a USD share's in CHF.
+        let fx = held.fx.filter(|r| *r > 0.0).unwrap_or(1.0);
         book.positions.push(Position {
             account: held.broker.clone(),
             contract: held.symbol.clone(),
             exchange: EXCHANGE.into(),
             net: net.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
             avg: Some(held.entry),
-            open_pnl: Some(held.unrealised_pnl),
+            open_pnl: Some(held.unrealised_pnl * fx),
             tick: Some(steps.price_step),
-            point: Some(steps.size_step),
+            point: Some(steps.size_step * fx),
         });
     }
     for order in &snap.orders {
@@ -232,6 +237,7 @@ pub fn book_of(snap: &Snapshot) -> Book {
             ),
             fill_price: None,
             fills: Vec::new(),
+            // IBKR says no time: 0, which the panel leaves blank.
             at: order.created.unwrap_or(0) / 1000,
             tag: None,
             tick: Some(steps.price_step),
@@ -329,6 +335,9 @@ impl TradingService for DeskService {
         if let Ok(alerts) = super::alerts::fetch(&agent, &url) {
             super::alerts::keep(alerts);
         }
+        if let Ok(overview) = super::desk_tab::fetch(&agent, &url) {
+            super::desk_tab::keep(overview);
+        }
         let session = Arc::new(DeskSession {
             login: login.id.clone(),
             url,
@@ -372,7 +381,8 @@ fn watch(session: std::sync::Weak<DeskSession>, agent: ureq::Agent, changed: Box
                 // The alerts' lines move with them: set or taken off from
                 // the chart's menu, from the bar or by Minerva.
                 let alerts_moved = super::alerts::fetch(&agent, &session.url).is_ok_and(super::alerts::keep);
-                let moved = moved || alerts_moved;
+                let overview_moved = super::desk_tab::due() && super::desk_tab::fetch(&agent, &session.url).is_ok_and(super::desk_tab::keep);
+                let moved = moved || alerts_moved || overview_moved;
                 if was_down {
                     changed(Change::Back);
                 } else if moved {
@@ -615,6 +625,18 @@ mod tests {
         assert!(working.contains(&(OrderKind::Stop, Side::Sell, 8707, Some(57000.0))), "{working:?}");
         assert!(working.contains(&(OrderKind::Limit, Side::Sell, 8707, Some(90000.0))), "{working:?}");
         assert_eq!(book.money("bitget").and_then(|m| m.balance), Some(6945.9));
+    }
+
+    /// A USD share in a CHF account: its P&L, and what a point is worth, in CHF.
+    #[test]
+    fn a_foreign_shares_pnl_is_in_the_accounts_currency() {
+        let mut snap = snapshot();
+        snap.positions.push(DeskPosition { broker: "ibkr".into(), symbol: "AAPL".into(), side: "long".into(), size: 100.0, entry: 350.0, unrealised_pnl: 200.0, fx: Some(0.85), ..Default::default() });
+        snap.instruments.push(DeskInstrument { broker: "ibkr".into(), symbol: "AAPL".into(), size_step: 1.0, price_step: 0.01 });
+        let book = book_of(&snap);
+        let held = book.position("ibkr", "AAPL").unwrap();
+        assert_eq!((held.open_pnl, held.point), (Some(170.0), Some(0.85)));
+        assert!((held.open_pnl_at(352.0).unwrap() - 170.0).abs() < 1e-9);
     }
 
     #[test]

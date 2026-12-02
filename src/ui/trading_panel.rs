@@ -135,6 +135,7 @@ fn price_text(price: Option<f64>, tick: Option<f64>) -> String {
 }
 
 fn time_text(at: i64) -> String {
+    if at == 0 { return String::new(); } // cockpit: a broker that says no time (IBKR) shows none, not 1970's 01:00
     gtk::glib::DateTime::from_unix_local(at)
         .and_then(|time| time.format("%H:%M:%S"))
         .map(|text| text.to_string())
@@ -249,6 +250,7 @@ impl TradingPanel {
         let accounts = page("accounts", "Accounts");
         let positions = page("positions", "Positions");
         let orders = page("orders", "Orders");
+        crate::cockpit::desk_tab::add_page(&stack); // cockpit: the desk's month, runners and trades
 
         let switcher = gtk::StackSwitcher::new();
         switcher.set_stack(Some(&stack));
@@ -457,6 +459,7 @@ impl TradingPanel {
         self.redraw_accounts(view);
         self.redraw_positions(view);
         self.redraw_orders(view);
+        crate::cockpit::desk_tab::redraw(view); // cockpit: the Desk tab
 
         let default = view.default_account().map(trading::Account::key);
         let working = default
