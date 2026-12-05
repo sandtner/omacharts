@@ -26,8 +26,10 @@ pub mod backtest;
 pub mod desk;
 pub mod desk_api;
 pub mod desk_login;
-pub mod desk_tab;
+pub mod desk_overview;
 pub mod lots;
 pub mod marks;
+pub mod portfolio;
+pub mod sidebar;
 
 pub use marks::with_marks;

@@ -61,6 +61,7 @@ const KEYS: &[(&str, Kind)] = &[
     ("bar_widget_offered", Kind::Bookkeeping),
     ("active_watchlist", Kind::Bookkeeping),
     ("show_watchlist", Kind::Bookkeeping),
+    (crate::cockpit::sidebar::SHOW_PORTFOLIO, Kind::Bookkeeping), // cockpit: which sidebar page is in front
     ("show_trading_panel", Kind::Bookkeeping),
     // Whether the panel's Orders tab was left on the open orders or all.
     ("orders_filter", Kind::Bookkeeping),

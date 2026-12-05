@@ -5787,13 +5787,14 @@ impl Window {
         watchlist.connect_chartbook_using(move |id| books.book_using_watchlist(id));
 
         let split = &this.split;
-        split.set_end_child(Some(&watchlist.widget));
+        let rail = crate::cockpit::sidebar::around(&watchlist.widget, store.clone(), { let this = Rc::downgrade(&this); move |symbol, suffix| this.upgrade().and_then(|w| w.index.find(symbol, suffix).map(|i| w.show_from_rail(i))).unwrap_or(false) }); // cockpit: Watchlist | Portfolio
+        split.set_end_child(Some(&rail)); // cockpit: was &watchlist.widget
         // The chart takes the room a wider window gives; the rail keeps the
         // width it was left at, because its columns do not get more useful.
         split.set_resize_start_child(true);
         split.set_resize_end_child(false);
         split.set_shrink_end_child(false);
-        watchlist.widget.set_visible(store.setting_bool(SHOW_WATCHLIST, true));
+        rail.set_visible(store.setting_bool(SHOW_WATCHLIST, true)); // cockpit: was watchlist.widget
 
         // The tools stand beside the charts and push them over, the way the
         // rail does on the right: laid over them, they hid the first bars and

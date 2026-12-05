@@ -250,7 +250,6 @@ impl TradingPanel {
         let accounts = page("accounts", "Accounts");
         let positions = page("positions", "Positions");
         let orders = page("orders", "Orders");
-        crate::cockpit::desk_tab::add_page(&stack); // cockpit: the desk's month, runners and trades
 
         let switcher = gtk::StackSwitcher::new();
         switcher.set_stack(Some(&stack));
@@ -459,7 +458,6 @@ impl TradingPanel {
         self.redraw_accounts(view);
         self.redraw_positions(view);
         self.redraw_orders(view);
-        crate::cockpit::desk_tab::redraw(view); // cockpit: the Desk tab
 
         let default = view.default_account().map(trading::Account::key);
         let working = default

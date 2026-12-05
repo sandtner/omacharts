@@ -238,6 +238,7 @@ impl Window {
             (false, true) => self.remove_trading(),
             _ => {}
         }
+        crate::cockpit::portfolio::redraw(&self.trading.borrow()); // cockpit: the sidebar's Portfolio
         if !trades {
             return;
         }
@@ -298,6 +299,7 @@ impl Window {
         self.trade.marked_at.set(Some(std::time::Instant::now()));
         let book = self.marked_book(&self.trading.borrow().logins);
         self.trading.borrow_mut().book = book;
+        crate::cockpit::portfolio::redraw(&self.trading.borrow()); // cockpit: the sidebar's Portfolio
         let panel = self.trade.panel.borrow().clone();
         if let Some(panel) = panel {
             panel.redraw(&self.trading.borrow());
